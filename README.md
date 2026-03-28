@@ -15,6 +15,16 @@ A small Flask app for:
 - Optionally generate audio and video from a ChatGPT answer
 - Browse generated outputs in the web UI
 
+## Screenshots
+
+### ChatGPT answer screenshot
+
+![ChatGPT answer screenshot](docs/chatgpt-screenshot.png)
+
+### Answer-to-video preview frame
+
+![ChatGPT answer video preview](docs/chatgpt-video-preview.png)
+
 ## Requirements
 
 - Python 3.10+
@@ -23,13 +33,31 @@ A small Flask app for:
 - `espeak-ng`
 - OpenAI API key for ChatGPT screenshot features
 
+## Quick start
+
+If you just want to run it fast:
+
+```bash
+git clone https://github.com/textba/m327web-clean.git
+cd m327web-clean
+sudo apt update
+sudo apt install -y ffmpeg espeak-ng python3 python3-venv
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+export OPENAI_API_KEY=your_key_here
+python app.py
+```
+
+Then open <http://127.0.0.1:8000/>
+
 ## Install
 
 ### 1) Clone the repo
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/m327web.git
-cd m327web
+git clone https://github.com/textba/m327web-clean.git
+cd m327web-clean
 ```
 
 ### 2) Install system packages
@@ -71,7 +99,7 @@ http://127.0.0.1:8000/
 ## Project structure
 
 ```text
-m327web/
+m327web-clean/
 ├── app.py
 ├── requirements.txt
 ├── static/
@@ -81,6 +109,12 @@ m327web/
 ├── uploads/        # runtime only, gitignored
 └── generated/      # runtime only, gitignored
 ```
+
+## Usage tips
+
+- Use **Ask ChatGPT** to generate a screenshot-style PNG of an answer.
+- Enable **Also make a video from the answer** to produce `.wav` and `.mp4` outputs too.
+- Uploaded text files can also be turned into narrated videos in multiple aspect ratios and resolutions.
 
 ## Notes
 
