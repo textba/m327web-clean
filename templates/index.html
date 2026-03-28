@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>m327web</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="wrap">
+    <h1>m327web</h1>
+    <p>Upload images or text files without refreshing the page.</p>
+
+    <section class="card">
+      <h2>Ask ChatGPT</h2>
+      <p class="muted">Ask a question, pick a model, save a screenshot, and optionally turn the answer into a video.</p>
+      <form id="chatgpt-form">
+        <label for="chatgpt-question" class="label">Question</label>
+        <textarea id="chatgpt-question" rows="5" placeholder="Why do cats purr?" required></textarea>
+
+        <div class="chatgpt-controls">
+          <div>
+            <label for="chatgpt-model" class="label">Model</label>
+            <select id="chatgpt-model">
+              {% for key, label in chat_models.items() %}
+              <option value="{{ key }}" {% if key == default_chat_model %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <label class="inline-check">
+            <input id="chatgpt-make-video" type="checkbox">
+            <span>Also make a video from the answer</span>
+          </label>
+        </div>
+
+        <div class="actions">
+          <button type="submit" id="chatgpt-btn">Ask ChatGPT + Screenshot</button>
+        </div>
+      </form>
+
+      <div id="chatgpt-result" class="chatgpt-result" hidden>
+        <div class="result-links">
+          <a id="chatgpt-screenshot-link" href="#" target="_blank" rel="noopener">Open screenshot</a>
+          <a id="chatgpt-text-link" href="#" target="_blank" rel="noopener">Open answer text</a>
+          <a id="chatgpt-video-link" href="#" target="_blank" rel="noopener" hidden>Open answer video</a>
+          <a id="chatgpt-audio-link" href="#" target="_blank" rel="noopener" hidden>Open answer audio</a>
+          <a id="chatgpt-download-link" href="#" download>Download screenshot</a>
+          <button type="button" id="copy-screenshot-btn" class="secondary-btn">Copy screenshot</button>
+        </div>
+        <img id="chatgpt-preview" alt="ChatGPT screenshot preview">
+      </div>
+    </section>
+
+    <section class="card">
+      <form id="upload-form" enctype="multipart/form-data">
+        <label for="file" class="label">Choose a file</label>
+        <input id="file" type="file" name="file" accept=".png,.jpg,.jpeg,.gif,.txt,.md,.json" required>
+        <div class="actions">
+          <button type="submit" id="upload-btn">Upload</button>
+          <button type="button" id="check">Check API</button>
+          <button type="button" id="refresh-files">Refresh Files</button>
+        </div>
+      </form>
+    </section>
+
+    <pre id="out">Ready.</pre>
+
+    <section class="card">
+      <h2>Generated Artifacts</h2>
+      <ul id="generated-list" class="file-list">
+        <li>Loading…</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>Recent Uploads</h2>
+      <ul id="file-list" class="file-list">
+        <li>Loading…</li>
+      </ul>
+    </section>
+  </main>
+
+  <script>
+    const out = document.getElementById('out');
+    const uploadForm = document.getElementById('upload-form');
+    const uploadBtn = document.getElementById('upload-btn');
+    const chatgptForm = document.getElementById('chatgpt-form');
+    const chatgptBtn = document.getElementById('chatgpt-btn');
+    const chatgptQuestion = document.getElementById('chatgpt-question');
+    const chatgptModel = document.getElementById('chatgpt-model');
+    const chatgptMakeVideo = document.getElementById('chatgpt-make-video');
+    const chatgptResult = document.getElementById('chatgpt-result');
+    const chatgptScreenshotLink = document.getElementById('chatgpt-screenshot-link');
+    const chatgptTextLink = document.getElementById('chatgpt-text-link');
+    const chatgptVideoLink = document.getElementById('chatgpt-video-link');
+    const chatgptAudioLink = document.getElementById('chatgpt-audio-link');
+    const chatgptDownloadLink = document.getElementById('chatgpt-download-link');
+    const chatgptPreview = document.getElementById('chatgpt-preview');
+    const copyScreenshotBtn = document.getElementById('copy-screenshot-btn');
+    const fileList = document.getElementById('file-list');
+    const generatedList = document.getElementById('generated-list');
+    const videoPresets = {{ video_presets|tojson }};
+    const defaultVideoPreset = {{ default_video_preset|tojson }};
+    let currentAudio = null;
+
+    function formatBytes(bytes) {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function kindLabel(kind) {
+      return {
+        image: 'Image',
+        video: 'Video',
+        audio: 'Audio',
+        text: 'Text',
+      }[kind] || kind;
+    }
+
+    function stopCurrentAudio() {
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio = null;
+      }
+    }
+
+    async function apiAction(url, pendingMessage, options = {}) {
+      out.textContent = pendingMessage;
+      try {
+        const res = await fetch(url, options.method ? options : {
+          method: 'POST',
+          ...options,
+        });
+        const data = await res.json();
+        out.textContent = JSON.stringify(data, null, 2);
+        if (!res.ok) return null;
+        await Promise.all([loadFiles(), loadGenerated()]);
+        return data;
+      } catch (err) {
+        out.textContent = `Request failed: ${err.message}`;
+        return null;
+      }
+    }
+
+    function selectedPresetsFor(name) {
+      const checked = Array.from(document.querySelectorAll(`input[data-file-name="${CSS.escape(name)}"]:checked`));
+      return checked.map((input) => input.value);
+    }
+
+    async function askChatGPT(question) {
+      chatgptResult.hidden = true;
+      const data = await apiAction(
+        '/api/chatgpt-screenshot',
+        'Asking ChatGPT and rendering screenshot...',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            question,
+            model: chatgptModel.value,
+            makeVideo: chatgptMakeVideo.checked,
+          }),
+        },
+      );
+
+      if (!data || !data.screenshotUrl) return;
+
+      const screenshotUrl = `${data.screenshotUrl}?t=${Date.now()}`;
+      chatgptScreenshotLink.href = screenshotUrl;
+      chatgptTextLink.href = data.textUrl;
+      chatgptDownloadLink.href = screenshotUrl;
+      chatgptDownloadLink.download = (data.screenshotUrl.split('/').pop() || 'chatgpt-answer.png');
+      chatgptPreview.src = screenshotUrl;
+
+      if (data.videoUrl) {
+        chatgptVideoLink.href = data.videoUrl;
+        chatgptVideoLink.hidden = false;
+      } else {
+        chatgptVideoLink.hidden = true;
+      }
+
+      if (data.audioUrl) {
+        chatgptAudioLink.href = data.audioUrl;
+        chatgptAudioLink.hidden = false;
+      } else {
+        chatgptAudioLink.hidden = true;
+      }
+
+      chatgptResult.hidden = false;
+    }
+
+    async function copyScreenshot() {
+      const src = chatgptPreview.getAttribute('src');
+      if (!src) {
+        out.textContent = 'No screenshot to copy yet.';
+        return;
+      }
+
+      try {
+        const res = await fetch(src);
+        const blob = await res.blob();
+        await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+        out.textContent = 'Screenshot copied to clipboard.';
+      } catch (err) {
+        out.textContent = `Copy failed: ${err.message}`;
+      }
+    }
+
+    async function readAloud(name) {
+      const data = await apiAction(`/api/uploads/${encodeURIComponent(name)}/read-aloud`, `Generating audio for ${name}...`);
+      if (!data || !data.audioUrl) return;
+
+      stopCurrentAudio();
+      currentAudio = new Audio(`${data.audioUrl}?t=${Date.now()}`);
+      currentAudio.play().catch((err) => {
+        out.textContent = `Audio generated, but playback failed: ${err.message}`;
+      });
+    }
+
+    async function makeVideo(name) {
+      const presets = selectedPresetsFor(name);
+      if (presets.length === 0) {
+        out.textContent = `Pick at least one video format for ${name}.`;
+        return;
+      }
+
+      await apiAction(
+        `/api/uploads/${encodeURIComponent(name)}/make-video`,
+        `Making ${presets.length} video format(s) for ${name}...`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ presets }),
+        },
+      );
+    }
+
+    async function deleteFile(name) {
+      const confirmed = window.confirm(`Delete ${name}?`);
+      if (!confirmed) return;
+
+      out.textContent = `Deleting ${name}...`;
+
+      try {
+        const res = await fetch(`/api/uploads/${encodeURIComponent(name)}`, {
+          method: 'DELETE',
+        });
+        const data = await res.json();
+        out.textContent = JSON.stringify(data, null, 2);
+        if (res.ok) {
+          await Promise.all([loadFiles(), loadGenerated()]);
+        }
+      } catch (err) {
+        out.textContent = `Delete failed: ${err.message}`;
+      }
+    }
+
+    function createPresetCheckbox(name, key, preset, checked) {
+      const label = document.createElement('label');
+      label.className = 'preset-option';
+
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = key;
+      input.checked = checked;
+      input.setAttribute('data-file-name', name);
+
+      const text = document.createElement('span');
+      text.textContent = preset.label;
+
+      label.appendChild(input);
+      label.appendChild(text);
+      return label;
+    }
+
+    async function loadGenerated() {
+      try {
+        const res = await fetch('/api/generated');
+        const data = await res.json();
+        generatedList.innerHTML = '';
+
+        if (!data.files || data.files.length === 0) {
+          generatedList.innerHTML = '<li>No generated files yet.</li>';
+          return;
+        }
+
+        for (const file of data.files) {
+          const li = document.createElement('li');
+          const row = document.createElement('div');
+          row.className = 'file-row';
+
+          const left = document.createElement('div');
+          left.className = 'file-meta';
+
+          const link = document.createElement('a');
+          link.href = file.url;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.textContent = file.name;
+
+          const meta = document.createElement('span');
+          meta.className = 'meta';
+          meta.textContent = `(${kindLabel(file.kind)} · ${formatBytes(file.size)} · ${new Date(file.modified * 1000).toLocaleString()})`;
+
+          left.appendChild(link);
+          left.appendChild(document.createTextNode(' '));
+          left.appendChild(meta);
+          row.appendChild(left);
+          li.appendChild(row);
+          generatedList.appendChild(li);
+        }
+      } catch (err) {
+        generatedList.innerHTML = `<li>Could not load generated files: ${err.message}</li>`;
+      }
+    }
+
+    async function loadFiles() {
+      try {
+        const res = await fetch('/api/uploads');
+        const data = await res.json();
+        fileList.innerHTML = '';
+
+        if (!data.files || data.files.length === 0) {
+          fileList.innerHTML = '<li>No files uploaded yet.</li>';
+          return;
+        }
+
+        for (const file of data.files) {
+          const li = document.createElement('li');
+          const info = document.createElement('div');
+          info.className = 'file-row';
+
+          const left = document.createElement('div');
+          left.className = 'file-meta';
+
+          const link = document.createElement('a');
+          link.href = file.url;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.textContent = file.name;
+
+          const meta = document.createElement('span');
+          const when = new Date(file.modified * 1000).toLocaleString();
+          meta.className = 'meta';
+          meta.textContent = `(${formatBytes(file.size)} · ${when})`;
+
+          left.appendChild(link);
+          left.appendChild(document.createTextNode(' '));
+          left.appendChild(meta);
+
+          if (file.audioUrl || (file.videoOutputs && file.videoOutputs.length)) {
+            const generated = document.createElement('div');
+            generated.className = 'generated-links';
+
+            if (file.audioUrl) {
+              const audioLink = document.createElement('a');
+              audioLink.href = file.audioUrl;
+              audioLink.target = '_blank';
+              audioLink.rel = 'noopener';
+              audioLink.textContent = 'Audio';
+              generated.appendChild(audioLink);
+            }
+
+            for (const output of (file.videoOutputs || [])) {
+              const videoLink = document.createElement('a');
+              videoLink.href = output.url;
+              videoLink.target = '_blank';
+              videoLink.rel = 'noopener';
+              videoLink.textContent = output.label;
+              generated.appendChild(videoLink);
+            }
+
+            left.appendChild(generated);
+          }
+
+          const controls = document.createElement('div');
+          controls.className = 'row-actions';
+
+          if (file.isText) {
+            const speakBtn = document.createElement('button');
+            speakBtn.type = 'button';
+            speakBtn.className = 'secondary-btn';
+            speakBtn.textContent = 'Read Aloud';
+            speakBtn.addEventListener('click', () => readAloud(file.name));
+            controls.appendChild(speakBtn);
+
+            const videoControls = document.createElement('div');
+            videoControls.className = 'video-controls';
+
+            const videoBtn = document.createElement('button');
+            videoBtn.type = 'button';
+            videoBtn.className = 'secondary-btn';
+            videoBtn.textContent = 'Generate Video';
+            videoBtn.addEventListener('click', () => makeVideo(file.name));
+            videoControls.appendChild(videoBtn);
+
+            const presetsWrap = document.createElement('div');
+            presetsWrap.className = 'preset-grid';
+
+            for (const [key, preset] of Object.entries(videoPresets)) {
+              const checked = key === defaultVideoPreset;
+              presetsWrap.appendChild(createPresetCheckbox(file.name, key, preset, checked));
+            }
+
+            videoControls.appendChild(presetsWrap);
+            controls.appendChild(videoControls);
+          }
+
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'danger-btn';
+          del.textContent = 'Delete';
+          del.addEventListener('click', () => deleteFile(file.name));
+          controls.appendChild(del);
+
+          info.appendChild(left);
+          info.appendChild(controls);
+          li.appendChild(info);
+          fileList.appendChild(li);
+        }
+      } catch (err) {
+        fileList.innerHTML = `<li>Could not load files: ${err.message}</li>`;
+      }
+    }
+
+    document.getElementById('check').addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/health');
+        const data = await res.json();
+        out.textContent = JSON.stringify(data, null, 2);
+      } catch (err) {
+        out.textContent = `Health check failed: ${err.message}`;
+      }
+    });
+
+    document.getElementById('refresh-files').addEventListener('click', async () => {
+      await Promise.all([loadFiles(), loadGenerated()]);
+    });
+
+    copyScreenshotBtn.addEventListener('click', copyScreenshot);
+
+    chatgptForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const question = chatgptQuestion.value.trim();
+      if (!question) {
+        out.textContent = 'Enter a question first.';
+        return;
+      }
+
+      chatgptBtn.disabled = true;
+      try {
+        await askChatGPT(question);
+      } finally {
+        chatgptBtn.disabled = false;
+      }
+    });
+
+    uploadForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      out.textContent = 'Uploading...';
+      uploadBtn.disabled = true;
+
+      try {
+        const formData = new FormData(uploadForm);
+        const res = await fetch('/upload', {
+          method: 'POST',
+          body: formData,
+        });
+
+        const data = await res.json();
+        out.textContent = JSON.stringify(data, null, 2);
+
+        if (res.ok) {
+          uploadForm.reset();
+          await Promise.all([loadFiles(), loadGenerated()]);
+        }
+      } catch (err) {
+        out.textContent = `Upload failed: ${err.message}`;
+      } finally {
+        uploadBtn.disabled = false;
+      }
+    });
+
+    Promise.all([loadFiles(), loadGenerated()]);
+  </script>
+</body>
+</html>
