@@ -1,0 +1,45 @@
+m327web-clean code walkthrough
+
+This project is a small Flask web application with one main Python file and two front-end files.
+
+The main file is app.py.
+It starts by importing Python standard library tools, Flask, Pillow, and utilities for files and web requests.
+Then it defines folders like uploads and generated so the app has a place to store uploaded files and generated media.
+It also defines constants for colors, video sizes, font settings, and supported ChatGPT models.
+
+The app has helper functions for file handling.
+These functions check allowed file types, safely locate uploaded files, read text files, and build output filenames for audio, video, screenshots, and text exports.
+
+Another group of functions handles speech and video generation.
+The synthesize_speech function uses espeak-ng to turn text into a wave audio file.
+The text is split into sentences and grouped into chunks.
+Then the app renders image frames that highlight the current sentence.
+Finally ffmpeg combines those frames with the narration audio to create an mp4 video.
+
+There is also a screenshot rendering section.
+That code creates a fake ChatGPT-style screenshot image using Pillow.
+It draws panels, labels, timestamps, and wrapped text so the answer looks like a clean captured conversation instead of raw plain text.
+
+The ask_chatgpt function sends a request to the OpenAI Responses API.
+It reads the API key from the OPENAI_API_KEY environment variable.
+It sends the selected model and the user question, then extracts the returned text answer.
+
+The Flask routes connect the features to the web interface.
+The index route serves the main page.
+There are API routes for health checks, listing generated files, uploading files, reading text aloud, generating videos, and creating ChatGPT screenshots.
+The screenshot route can also generate optional audio and video from the returned answer.
+
+The templates/index.html file is the main web page.
+It contains the Ask ChatGPT section, the upload form, the generated artifacts list, and the recent uploads list.
+The JavaScript calls the Flask API endpoints, refreshes the page data, copies screenshots to the clipboard, and updates the output area with results.
+
+The static/style.css file controls the page design.
+It gives the app its dark theme, button styling, layout spacing, responsive behavior, and the card-based appearance.
+It also styles the screenshot controls, generated artifact list, and the multi-format video controls.
+
+The requirements.txt file lists the Python dependencies.
+Right now it keeps the app small by only requiring Flask and Pillow.
+
+Overall, the code is organized around one simple idea.
+The Python backend creates media and serves API endpoints, while the HTML and JavaScript front end trigger those endpoints and display the results.
+If this is being used in a speech program, the program should read this explanation text while visually showing the code image, instead of trying to read the code itself line by line.
